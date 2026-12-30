@@ -9,7 +9,7 @@ services:
       - "127.0.0.1:${API_PORT:-5001}:8080"
     volumes:
       - /opt/ticketflow-l05/config:/app/config:ro
-    # TODO (Milestone 3): Set stop_grace_period: 30s so SIGTERM allows active /api/checkout requests to finish
+    stop_grace_period: 30s
     restart: unless-stopped
 
   web:

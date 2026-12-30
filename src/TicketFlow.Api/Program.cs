@@ -7,7 +7,10 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddJsonFile("/app/config/features.json", optional: true, reloadOnChange: true);
 builder.Services.AddFeatureManagement();
 
-// TODO (Milestone 3): Configure HostOptions.ShutdownTimeout (e.g., 25 seconds) for graceful request draining.
+builder.Services.Configure<HostOptions>(options =>
+{
+    options.ShutdownTimeout = TimeSpan.FromSeconds(25);
+});
 
 builder.Services.AddHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy("API process is alive"), tags: ["live"])
