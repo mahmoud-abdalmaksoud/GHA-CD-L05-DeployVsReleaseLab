@@ -48,8 +48,7 @@ export class AppComponent implements OnInit {
   events: EventDto[] = [];
   versionInfo = 'loading...';
 
-  // TODO (Milestone 1): Default to false and load dynamically from GET /api/features
-  flashDiscountsEnabled = true;
+  flashDiscountsEnabled = false;
 
   ngOnInit(): void {
     this.http.get<RuntimeConfig>('/assets/config.json').subscribe({
@@ -70,6 +69,9 @@ export class AppComponent implements OnInit {
     this.http.get<EventDto[]>(`${base}/api/events`).subscribe({
       next: data => (this.events = data)
     });
-    // TODO (Milestone 1): Call `${base}/api/features` and set this.flashDiscountsEnabled
+    this.http.get<{ flashDiscounts: boolean }>(`${base}/api/features`).subscribe({
+      next: f => (this.flashDiscountsEnabled = Boolean(f.flashDiscounts)),
+      error: () => (this.flashDiscountsEnabled = false)
+    });
   }
 }

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to deploy (e.g. v1.0.0)'
+        description: 'Release tag to deploy (e.g. v1.1.0)'
         required: true
         type: string
       channel:
@@ -36,15 +36,96 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
         run: |
-          echo "TODO (Milestone 1 & 2): Download release-manifest.json and compose files via gh release download"
-          exit 1
+          set -euo pipefail
+          mkdir -p release-assets
+          gh release download "$TAG" \
+            --repo "${{ github.repository }}" \
+            --dir release-assets \
+            --pattern release-manifest.json \
+            --pattern docker-compose.deploy.yml \
+            --pattern features.json \
+            --pattern web-config.json
+          ls -la release-assets
+          cat release-assets/release-manifest.json
+
+      - name: Configure hardened SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ vars.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
 
       - name: Deploy dark release to Production VPS
+        env:
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
+          CHANNEL: ${{ inputs.channel || 'preview' }}
+          TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
         run: |
-          echo "TODO (Milestone 1 & 2): Deploy containers via hardened SSH to the target channel port (5001/5101 or 5002/5102)"
-          exit 1
+          set -euo pipefail
+          API_IMAGE_REF=$(jq -r '.apiImage' release-assets/release-manifest.json)
+          WEB_IMAGE_REF=$(jq -r '.webImage' release-assets/release-manifest.json)
+          if [ "$CHANNEL" = "stable" ]; then
+            API_PORT=5001
+            WEB_PORT=5101
+          else
+            API_PORT=5002
+            WEB_PORT=5102
+          fi
 
-      - name: Verify via Preview Header (X-Release-Channel)
-        run: |
-          echo "TODO (Milestone 2): Curl /api/version, /api/features, and /api/events with and without X-Release-Channel: preview"
-          exit 1
+          echo "Deploying $TAG to channel=$CHANNEL (API=$API_PORT, WEB=$WEB_PORT)"
+          echo "API_IMAGE_REF=$API_IMAGE_REF"
+          echo "WEB_IMAGE_REF=$WEB_IMAGE_REF"
+
+          SSH_OPTS="-i ~/.ssh/id_deploy -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          scp $SSH_OPTS release-assets/docker-compose.deploy.yml "${VPS_USER}@${VPS_HOST}:/opt/ticketflow-l05/docker-compose.deploy.yml"
+          scp $SSH_OPTS release-assets/web-config.json "${VPS_USER}@${VPS_HOST}:/opt/ticketflow-l05/config/web-config.json"
+          scp $SSH_OPTS release-assets/features.json "${VPS_USER}@${VPS_HOST}:/opt/ticketflow-l05/config/features.json.seed"
+
+          ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" \
+            "API_IMAGE_REF='${API_IMAGE_REF}' WEB_IMAGE_REF='${WEB_IMAGE_REF}' APP_VERSION='${TAG}' APP_ENV='production' RELEASE_CHANNEL='${CHANNEL}' API_PORT='${API_PORT}' WEB_PORT='${WEB_PORT}' bash -s" << 'EOF'
+          set -euo pipefail
+          chmod 0755 /opt/ticketflow-l05/config
+          chmod 0644 /opt/ticketflow-l05/config/web-config.json
+          if [ ! -f /opt/ticketflow-l05/config/features.json ]; then
+            mv /opt/ticketflow-l05/config/features.json.seed /opt/ticketflow-l05/config/features.json
+            chmod 0644 /opt/ticketflow-l05/config/features.json
+            echo "Seeded initial /opt/ticketflow-l05/config/features.json"
+          else
+            rm -f /opt/ticketflow-l05/config/features.json.seed
+            echo "Preserved existing /opt/ticketflow-l05/config/features.json"
+          fi
+
+          cd /opt/ticketflow-l05
+          export API_IMAGE_REF WEB_IMAGE_REF APP_VERSION APP_ENV RELEASE_CHANNEL API_PORT WEB_PORT
+          docker compose -p "ticketflow-l05-${RELEASE_CHANNEL}" -f docker-compose.deploy.yml pull
+          docker compose -p "ticketflow-l05-${RELEASE_CHANNEL}" -f docker-compose.deploy.yml up -d
+
+          echo "Waiting for API on 127.0.0.1:${API_PORT}..."
+          for i in $(seq 1 20); do
+            if curl -sf "http://127.0.0.1:${API_PORT}/health/ready" >/dev/null; then
+              echo "READY on attempt ${i}"
+              break
+            fi
+            sleep 1
+          done
+
+          echo "=== /api/version ==="
+          curl -sf "http://127.0.0.1:${API_PORT}/api/version" && echo
+          echo "=== /api/features ==="
+          curl -sf "http://127.0.0.1:${API_PORT}/api/features" && echo
+          echo "=== /api/events ==="
+          curl -sf "http://127.0.0.1:${API_PORT}/api/events" && echo
+          echo "=== Container StartedAt ==="
+          docker inspect --format='{{.Name}} | StartedAt={{.State.StartedAt}} | Image={{.Config.Image}}' "ticketflow-l05-${RELEASE_CHANNEL}-api-1"
+          EOF
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/id_deploy

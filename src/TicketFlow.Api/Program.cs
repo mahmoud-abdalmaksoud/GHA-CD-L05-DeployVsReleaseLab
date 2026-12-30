@@ -1,10 +1,11 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.FeatureManagement;
 using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// TODO (Milestone 1): Load runtime feature flags file "/app/config/features.json" with reloadOnChange: true
-// and register Microsoft.FeatureManagement (builder.Services.AddFeatureManagement()).
+builder.Configuration.AddJsonFile("/app/config/features.json", optional: true, reloadOnChange: true);
+builder.Services.AddFeatureManagement();
 
 // TODO (Milestone 3): Configure HostOptions.ShutdownTimeout (e.g., 25 seconds) for graceful request draining.
 
@@ -53,21 +54,22 @@ app.MapGet("/api/version", () => Results.Ok(new
     startedAtUtc
 }));
 
-// TODO (Milestone 1): Expose GET /api/features returning { flashDiscounts: <bool from IFeatureManager> }
-// so the Angular SPA can toggle the banner at runtime without rebuilding.
-
-app.MapGet("/api/events", () =>
+app.MapGet("/api/features", async (IFeatureManager fm) => Results.Ok(new
 {
-    // TODO (Milestone 1): Gate flashDiscountPrice behind IFeatureManager.IsEnabledAsync("FlashDiscounts").
-    // Currently FlashDiscounts is ALWAYS exposed (coupled Deployment == Release!).
+    flashDiscounts = await fm.IsEnabledAsync("FlashDiscounts")
+}));
+
+app.MapGet("/api/events", async (IFeatureManager fm) =>
+{
+    var enabled = await fm.IsEnabledAsync("FlashDiscounts");
     var payload = events.Select(e => new
     {
         e.Id,
         e.Title,
         e.Category,
         price = e.BasePrice,
-        flashDiscountActive = true,
-        finalPrice = e.DiscountPrice
+        flashDiscountActive = enabled,
+        finalPrice = enabled ? e.DiscountPrice : e.BasePrice
     });
     return Results.Ok(payload);
 });

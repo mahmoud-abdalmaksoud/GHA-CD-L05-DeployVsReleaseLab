@@ -18,7 +18,47 @@ jobs:
     environment:
       name: production
     steps:
-      - name: Update features.json on Production VPS without container restart
+      - name: Configure hardened SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ vars.VPS_KNOWN_HOSTS }}
         run: |
-          echo "TODO (Milestone 1): Atomically update /opt/ticketflow-l05/config/features.json over SSH and verify GET /api/features + Container StartedAt unchanged"
-          exit 1
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Update features.json on Production VPS without container restart
+        env:
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
+          ENABLED: ${{ inputs.flash_discounts_enabled }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS="-i ~/.ssh/id_deploy -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" "ENABLED='${ENABLED}' bash -s" << 'EOF'
+          set -euo pipefail
+          echo "=== BEFORE ==="
+          docker inspect --format='{{.Name}} | StartedAt={{.State.StartedAt}}' ticketflow-l05-stable-api-1
+          curl -sf http://127.0.0.1:5001/api/features && echo
+
+          tmp=$(mktemp /opt/ticketflow-l05/config/.features.XXXXXX)
+          printf '{\n  "FeatureManagement": {\n    "FlashDiscounts": %s\n  }\n}\n' "$ENABLED" > "$tmp"
+          chmod 0644 "$tmp"
+          mv "$tmp" /opt/ticketflow-l05/config/features.json
+
+          sleep 2
+
+          echo "=== AFTER (NO RESTART) ==="
+          cat /opt/ticketflow-l05/config/features.json
+          docker inspect --format='{{.Name}} | StartedAt={{.State.StartedAt}}' ticketflow-l05-stable-api-1
+          curl -sf http://127.0.0.1:5001/api/features && echo
+          curl -sf http://127.0.0.1:5001/api/events && echo
+          EOF
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/id_deploy
