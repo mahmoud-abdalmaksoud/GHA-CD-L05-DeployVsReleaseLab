@@ -126,6 +126,51 @@ jobs:
           docker inspect --format='{{.Name}} | StartedAt={{.State.StartedAt}} | Image={{.Config.Image}}' "ticketflow-l05-${RELEASE_CHANNEL}-api-1"
           EOF
 
+      - name: Verify via Preview Header (X-Release-Channel)
+        env:
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
+          TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+          CHANNEL: ${{ inputs.channel || 'preview' }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS="-i ~/.ssh/id_deploy -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" bash -s > verify-routing.txt << 'EOF'
+          set -euo pipefail
+          STABLE_BODY=$(curl -sf http://127.0.0.1:8085/api/version)
+          STABLE_HEADERS=$(curl -s -D - -o /dev/null http://127.0.0.1:8085/api/version | grep -iE '^(HTTP/|vary:|x-served-channel:)' | tr -d '\r')
+          PREVIEW_BODY=$(curl -sf -H "X-Release-Channel: preview" http://127.0.0.1:8085/api/version)
+          PREVIEW_HEADERS=$(curl -s -D - -o /dev/null -H "X-Release-Channel: preview" http://127.0.0.1:8085/api/version | grep -iE '^(HTTP/|vary:|x-served-channel:)' | tr -d '\r')
+
+          echo "STABLE_VERSION=$(echo "$STABLE_BODY" | jq -r '.version')"
+          echo "STABLE_CHANNEL=$(echo "$STABLE_BODY" | jq -r '.channel')"
+          echo "PREVIEW_VERSION=$(echo "$PREVIEW_BODY" | jq -r '.version')"
+          echo "PREVIEW_CHANNEL=$(echo "$PREVIEW_BODY" | jq -r '.channel')"
+          echo "=== DEFAULT (NO HEADER) ==="
+          echo "$STABLE_HEADERS"
+          echo "$STABLE_BODY"
+          echo "=== WITH X-Release-Channel: preview ==="
+          echo "$PREVIEW_HEADERS"
+          echo "$PREVIEW_BODY"
+          EOF
+          cat verify-routing.txt
+
+          STABLE_VER=$(grep '^STABLE_VERSION=' verify-routing.txt | cut -d= -f2)
+          STABLE_CH=$(grep '^STABLE_CHANNEL=' verify-routing.txt | cut -d= -f2)
+          PREVIEW_VER=$(grep '^PREVIEW_VERSION=' verify-routing.txt | cut -d= -f2)
+          PREVIEW_CH=$(grep '^PREVIEW_CHANNEL=' verify-routing.txt | cut -d= -f2)
+
+          {
+            echo "## Dark Deploy & Header Routing Summary"
+            echo ""
+            echo "- **Deployed Release:** \`${TAG}\` → channel \`${CHANNEL}\`"
+            echo ""
+            echo "| Request | Served Version | Channel |"
+            echo "|---|---|---|"
+            echo "| Default (no header) | \`${STABLE_VER}\` | \`${STABLE_CH}\` |"
+            echo "| \`X-Release-Channel: preview\` | \`${PREVIEW_VER}\` | \`${PREVIEW_CH}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Cleanup SSH key
         if: always()
         run: rm -f ~/.ssh/id_deploy
