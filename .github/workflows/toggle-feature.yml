@@ -1,0 +1,24 @@
+name: Ops — Runtime Feature Toggle (Kill Switch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      flash_discounts_enabled:
+        description: 'Enable FlashDiscounts feature flag on Production VPS'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  toggle-feature:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Update features.json on Production VPS without container restart
+        run: |
+          echo "TODO (Milestone 1): Atomically update /opt/ticketflow-l05/config/features.json over SSH and verify GET /api/features + Container StartedAt unchanged"
+          exit 1

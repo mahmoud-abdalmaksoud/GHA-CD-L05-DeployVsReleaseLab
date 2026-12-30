@@ -1,0 +1,13 @@
+bin/
+obj/
+node_modules/
+dist/
+.angular/
+.vs/
+.vscode/
+*.user
+*.suo
+.env
+*.pem
+*.key
+*_ed25519*

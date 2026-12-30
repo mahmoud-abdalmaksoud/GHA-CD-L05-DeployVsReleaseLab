@@ -1,0 +1,50 @@
+name: CD — Dark Deploy & Preview Verification
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to deploy (e.g. v1.0.0)'
+        required: true
+        type: string
+      channel:
+        description: 'Target channel (stable or preview)'
+        required: true
+        default: 'preview'
+        type: choice
+        options:
+          - preview
+          - stable
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-l05-${{ inputs.channel || 'preview' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy-dark:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+        run: |
+          echo "TODO (Milestone 1 & 2): Download release-manifest.json and compose files via gh release download"
+          exit 1
+
+      - name: Deploy dark release to Production VPS
+        run: |
+          echo "TODO (Milestone 1 & 2): Deploy containers via hardened SSH to the target channel port (5001/5101 or 5002/5102)"
+          exit 1
+
+      - name: Verify via Preview Header (X-Release-Channel)
+        run: |
+          echo "TODO (Milestone 2): Curl /api/version, /api/features, and /api/events with and without X-Release-Channel: preview"
+          exit 1

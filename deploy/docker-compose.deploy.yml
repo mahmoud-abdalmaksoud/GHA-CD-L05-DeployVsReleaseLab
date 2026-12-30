@@ -1,0 +1,20 @@
+services:
+  api:
+    image: ${API_IMAGE_REF}
+    environment:
+      APP_VERSION: ${APP_VERSION:-v1.0.0}
+      APP_ENV: ${APP_ENV:-production}
+      RELEASE_CHANNEL: ${RELEASE_CHANNEL:-stable}
+    ports:
+      - "127.0.0.1:${API_PORT:-5001}:8080"
+    # TODO (Milestone 1): Mount the config directory (NOT a single file!) to /app/config:ro
+    # TODO (Milestone 3): Set stop_grace_period: 30s so SIGTERM allows active /api/checkout requests to finish
+    restart: unless-stopped
+
+  web:
+    image: ${WEB_IMAGE_REF}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5101}:80"
+    volumes:
+      - ./config/web-config.json:/usr/share/nginx/html/assets/config.json:ro
+    restart: unless-stopped
